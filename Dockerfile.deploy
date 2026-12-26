@@ -1,0 +1,30 @@
+# Gramps Web for a private server: official releases plus changes not released yet.
+#
+#   docker buildx build -f Dockerfile.deploy --platform linux/amd64 --load -t gramps-web-deploy .
+#
+# Add "--target official" to leave our changes out.
+# On a new release: update both digests, rebase the deploy branches, update the commit below.
+
+# Built once on the build machine: the output is the same for every platform
+FROM --platform=$BUILDPLATFORM node:22-slim AS web
+ADD https://github.com/andrew-blake/gramps-web.git#671a34fdeffb39b1738a86237b520e35bd966cba /src
+WORKDIR /src
+RUN npm ci --no-audit --no-fund && npm run build
+
+# gramps-web v26.12.1
+FROM ghcr.io/gramps-project/grampsweb:26.12.1@sha256:f56a7e70b249b7cf2c740ae18efe90a736f9c1405e9e29656447cc84956bdba0 AS official-web
+
+# gramps-web-api v3.27.3 (the grampsweb 26.12.1 image still has 3.27.2)
+FROM dmstraub/gramps-webapi:v3.27.3@sha256:65befc4fd6ab6b84abdaa47f9dd681384e2225494c56025b029c8c9ab1b25bb1 AS api
+
+FROM api AS official
+COPY --from=official-web /app/static /app/static
+
+FROM api AS patched
+COPY --from=web /src/dist /app/static
+COPY gramps_webapi/_version.py /tmp/_version.py
+COPY gramps_webapi/api/image.py /app/src/gramps_webapi/api/image.py
+# Python runs the installed copy, not /app/src. Stop if the base is another version than this branch.
+RUN cmp /tmp/_version.py /app/src/gramps_webapi/_version.py \
+  && cp /app/src/gramps_webapi/api/image.py /venv/lib/python3.*/site-packages/gramps_webapi/api/image.py \
+  && rm /tmp/_version.py
